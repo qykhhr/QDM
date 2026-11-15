@@ -63,3 +63,26 @@ test('worker preserves detection over a restart and enforces trusted message sen
   for(const listener of chrome.webRequest.onBeforeRequest.listeners)listener({tabId:3,type:'main_frame',method:'GET'});
   listed=await send({type:'list',tabId:3});assert.equal(listed.resources.length,0);
 });
+
+test('offline portable create wakes native host with same request; auth/health never fall back', async () => {
+  const originalFetch=globalThis.fetch;
+  const local={},session={};
+  const event=()=>({listeners:[],addListener(fn){this.listeners.push(fn);}});
+  const area=data=>({async get(key){return {[key]:data[key]};},async set(value){Object.assign(data,structuredClone(value));},async remove(key){delete data[key];}});
+  const messages=[];
+  globalThis.chrome={storage:{local:area(local),session:area(session)},runtime:{id:ID,getURL:p=>`chrome-extension://${ID}/${p}`,onMessage:event(),onInstalled:event(),onStartup:event(),sendNativeMessage(host,message,callback){messages.push(message);callback({ok:true,task_id:'cold-task'});}},
+    webRequest:{onBeforeRequest:event(),onHeadersReceived:event()},tabs:{onRemoved:event()},action:{async setBadgeText(){},async setBadgeBackgroundColor(){}},contextMenus:{onClicked:event(),removeAll(fn){fn();},create(){}},downloads:{onCreated:event(),async search(){return [];}},alarms:{create(){},onAlarm:event()}};
+  try {
+    const worker=new URL('../browser-extension/background.js',import.meta.url);await import(worker.href+'?portable-cold-start');
+    const send=m=>new Promise(resolve=>chrome.runtime.onMessage.listeners.at(-1)(m,{id:ID,url:`chrome-extension://${ID}/options.html`},resolve));
+    await send({type:'saveConfig',mode:'portable',pairing:{endpoint:'http://127.0.0.1:17878',token:'a'.repeat(64)}});
+    globalThis.fetch=async()=>{throw new TypeError('offline');};
+    const requestId='15eaad6c-e435-4b6a-94a1-71a36809f16a';
+    assert.equal((await send({type:'manual',url:'https://a/setup.exe',requestId})).task_id,'cold-task');
+    assert.equal(messages.length,1);assert.equal(messages[0].request.request_id,requestId);
+    assert(!JSON.stringify(messages).includes('a'.repeat(64)));
+    assert.equal((await send({type:'health'})).ok,false);assert.equal(messages.length,1);
+    globalThis.fetch=async()=>({json:async()=>({ok:false,message:'bad token'})});
+    assert.equal((await send({type:'manual',url:'https://a/setup.exe',requestId})).ok,false);assert.equal(messages.length,1);
+  } finally {globalThis.fetch=originalFetch;}
+});

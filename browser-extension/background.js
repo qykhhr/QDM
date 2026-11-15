@@ -160,12 +160,27 @@ if (chrome.downloads?.onCreated && chrome.alarms?.onAlarm) {
     });
 } else {
     // 本地源码已更新但浏览器尚未重新加载旧 manifest 时，不能让整个 worker 崩溃。
-    void chrome.storage.session.set({lastError:'请在扩展管理页重新加载 QDM 扩展并允许“管理下载”权限，自动接管才能生效。'});
+    void chrome.storage.session.set(
+        {lastError : '请在扩展管理页重新加载 QDM 扩展并允许“管理下载”权限，自动接管才能生效。'});
 }
 
+/** 调用已注册的固定本机宿主。create 会冷启动桌面，health/status 只查询现有实例。 */
+async function nativeDesktop(message) {
+    return new Promise((resolve,
+                        reject) => chrome.runtime.sendNativeMessage(HOST, message, reply => {
+        const failure = chrome.runtime.lastError;
+        if (failure)
+            reject(new Error(
+                '自动唤醒需要本机宿主：请运行一次完整的 QDM 0.2.2+，或在软件“浏览器扩展”中点击“启用 / 修复浏览器自动唤醒”。'));
+        else
+            resolve(reply);
+    }));
+}
 /**
- * 在 Native Messaging 与便携 HTTP 之间适配同一业务消息。便携请求有超时、禁止凭据 Cookie
- * 和重定向，防止把配对密钥送到其他地址。
+ * 在 Native Messaging 与便携 HTTP 之间适配同一业务消息。
+ * 便携连接只有在网络断开/超时且正在创建任务时才回退宿主，复用同一个 request_id。
+ * HTTP 鉴权失败、参数错误和无效配对不回退，避免把用户请求静默送到另一个下载配置。
+ * 请求禁止 Cookie 和重定向，配对密钥不会随本机宿主消息发送。
  */
 async function desktop(message) {
     const c = await config();
@@ -195,19 +210,15 @@ async function desktop(message) {
                 ...(method === 'POST' ? {body : JSON.stringify(message.request)} : {})
             });
             result = await response.json();
+        } catch (error) {
+            if (message.op !== 'create' || !['TypeError', 'AbortError'].includes(error.name))
+                throw error;
+            result = await nativeDesktop(message);
         } finally {
             clearTimeout(timeout);
         }
     } else {
-        result = await new Promise(
-            (resolve, reject) => chrome.runtime.sendNativeMessage(HOST, message, reply => {
-                const failure = chrome.runtime.lastError;
-                if (failure)
-                    reject(new Error(
-                        '未连接本机宿主。请先启动 QDM，并按安装说明注册宿主，或切换为便携配对。'));
-                else
-                    resolve(reply);
-            }));
+        result = await nativeDesktop(message);
     }
     if (!result || !result.ok)
         throw new Error(result?.message || '桌面程序未响应');

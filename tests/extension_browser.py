@@ -89,7 +89,7 @@ def main():
         result=client.evaluate(option_session,f'chrome.runtime.sendMessage({json.dumps({"type":"saveConfig","mode":"portable","enabled":True,"pairing":json.dumps(pair)})})')
         assert result['ok'],result
         health=client.evaluate(option_session,'chrome.runtime.sendMessage({type:"health"})')
-        assert health['ok'] and health['version']=='0.2.1',health
+        assert health['ok'] and health['version']==harness.EXE_VERSION,health
         page=f'http://127.0.0.1:{page_server.server_port}/index.html'
         target=client.call('Target.createTarget',{'url':page})['targetId']
         deadline=time.monotonic()+6;listed=None

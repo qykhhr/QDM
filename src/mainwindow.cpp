@@ -287,6 +287,14 @@ void MainWindow::browserConnection() {
                           "贴到扩展设置。配对信息只应交给你自己的 QDM 扩展。"));
     help->setWordWrap(true);
     form->addRow(help);
+    QPushButton *wake = new QPushButton(QString::fromUtf8("启用 / 修复浏览器自动唤醒"));
+    form->addRow(wake);
+    connect(wake, &QPushButton::clicked, &dialog, [this, state]() {
+        QString error;
+        state->setText(bridge_->enableAutoWake(&error)
+                           ? QString::fromUtf8("自动唤醒已启用，退出 QDM 后浏览器仍可启动软件")
+                           : QString::fromUtf8("启用失败：") + error);
+    });
     QPushButton *copy = new QPushButton(QString::fromUtf8("复制便携配对信息"));
     copy->setEnabled(bridge_->isListening());
     form->addRow(copy);

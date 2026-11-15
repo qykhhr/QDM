@@ -94,6 +94,49 @@ bool connection(const QString &dir, quint16 *port, QByteArray *token, QString *e
 bool validExtension(const QByteArray &id) {
     return id == QByteArray(ExtensionId);
 }
+/**
+ * @brief 为当前这份桌面程序配置浏览器冷启动入口，无需管理员权限。
+ * 浏览器只能执行固定的同目录宿主，allowed_origins 只允许本项目扩展。
+ * 先写宿主配置/manifest，再发布 HKCU 注册路径，避免浏览器看到尚不存在的文件。
+ * 配置仅包含数据目录，不复制 Token；重复启动会更新本应用的旧路径。
+ */
+bool registerNativeHost(const QString &dataDirectory, QString *error) {
+    const QString appDir = QCoreApplication::applicationDirPath();
+    const QString host = appDir + "/QDM.NativeHost.exe";
+    if (!QFile::exists(host)) {
+        *error = QString::fromUtf8("缺少 QDM.NativeHost.exe，请使用包含本机宿主的完整运行目录");
+        return false;
+    }
+    QJsonObject config;
+    config["data_dir"] = QDir(dataDirectory).absolutePath();
+    QJsonObject manifest;
+    manifest["name"] = HostName;
+    manifest["description"] = "QDM desktop download bridge";
+    manifest["path"] = QDir::toNativeSeparators(host);
+    manifest["type"] = "stdio";
+    QJsonArray origins;
+    origins.append(QString("chrome-extension://%1/").arg(ExtensionId));
+    manifest["allowed_origins"] = origins;
+    const QString path = appDir + "/qdm-native-host.json";
+    if (!writeJson(appDir + "/native-host-settings.json", config, error) ||
+        !writeJson(path, manifest, error))
+        return false;
+    const QStringList browsers = QStringList() << "Google/Chrome"
+                                               << "Microsoft/Edge";
+    for (int i = 0; i < browsers.size(); ++i) {
+        QSettings registry("HKEY_CURRENT_USER\\Software\\" +
+                               QString(browsers[i]).replace('/', '\\') +
+                               "\\NativeMessagingHosts\\" + HostName,
+                           QSettings::NativeFormat);
+        registry.setValue(".", QDir::toNativeSeparators(path)); // '.' 表示注册表默认值。
+        registry.sync();
+        if (registry.status() != QSettings::NoError) {
+            *error = QString::fromUtf8("无法注册当前用户的浏览器本机宿主");
+            return false;
+        }
+    }
+    return true;
+}
 /** @brief
  * 清理浏览器给出的不可信文件名。只保留最后一级名称，替换非法字符/设备名并限制长度；目录始终由桌面
  * profile 决定。 */

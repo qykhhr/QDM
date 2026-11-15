@@ -50,7 +50,8 @@ QJsonObject error(const QString &code, const QString &message) {
 bool launchDesktop(const QString &dir) {
     const QString executable = QCoreApplication::applicationDirPath() + "/QDM.exe";
     if (!QFile::exists(executable) ||
-        !QProcess::startDetached(executable, QStringList() << "--data-dir" << dir))
+        !QProcess::startDetached(executable, QStringList()
+                                                 << "--data-dir" << dir << "--browser-launch"))
         return false;
     QElapsedTimer timer;
     timer.start();

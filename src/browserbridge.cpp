@@ -98,6 +98,9 @@ void BrowserBridge::start() {
 bool BrowserBridge::isListening() const {
     return server_.isListening();
 }
+bool BrowserBridge::enableAutoWake(QString *error) {
+    return BrowserProtocol::registerNativeHost(dataDir_, error);
+}
 /**
  * @brief 生成用户主动复制的便携配对 JSON。
  * 包含本机密钥，仅用于交给自己的扩展；不得写进调试日志、URL 查询参数或外部页面。

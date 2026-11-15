@@ -82,7 +82,7 @@ int main(int argc, char **argv) {
         QApplication::setFont(QFont("Microsoft YaHei UI", 9));
     QCoreApplication::setApplicationName("QDM");
     QCoreApplication::setOrganizationName("QDM");
-    QCoreApplication::setApplicationVersion("0.2.1");
+    QCoreApplication::setApplicationVersion("0.2.2");
     qRegisterMetaType<Task>("Task");
     QCommandLineParser p;
     p.addHelpOption();
@@ -103,6 +103,9 @@ int main(int argc, char **argv) {
                                    "directory"));
     p.addOption(QCommandLineOption("pause-after",
                                    "Pause after milliseconds and exit (diagnostics).", "ms"));
+    p.addOption(QCommandLineOption("browser-launch", "Started by the registered browser host."));
+    p.addOption(QCommandLineOption("no-browser-registration",
+                                   "Do not register the browser host (diagnostics)."));
     p.process(*application);
     QString data = p.value("data-dir");
     if (data.isEmpty())
@@ -155,6 +158,14 @@ int main(int argc, char **argv) {
     if (!headless) {
         window.reset(new MainWindow(engine, bridge));
         window->show();
+        // 用户正常启动一次即完成当前用户注册，关闭程序后浏览器才能再次启动它。
+        // 宿主冷启动与隔离诊断不改注册路径，避免测试或旧宿主覆盖用户的安装位置。
+        if (!p.isSet("browser-launch") && !p.isSet("no-browser-registration")) {
+            QString error;
+            if (!bridge->enableAutoWake(&error))
+                window->statusBar()->showMessage(QString::fromUtf8("浏览器自动唤醒未启用：") +
+                                                 error);
+        }
         QObject::connect(&server, &QLocalServer::newConnection, application.data(), [&]() {
             QLocalSocket *s = server.nextPendingConnection();
             if (s) {

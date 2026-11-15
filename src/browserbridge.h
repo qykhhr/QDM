@@ -19,6 +19,8 @@ class BrowserBridge : public QObject {
     /// 保存受控 default profile；不能由浏览器请求更改，失败时返回错误原因。
     bool setPreferences(const QString &directory, int connections, QString *error);
     bool isListening() const;
+    /// 桌面专用入口：注册固定宿主及本实例数据目录，以便程序关闭后被浏览器启动。
+    bool enableAutoWake(QString *error);
   public slots:
     /// 引擎 ready 后启动。失败只禁用浏览器连接，不破坏已有手工下载。
     void start();

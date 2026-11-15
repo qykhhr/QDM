@@ -19,6 +19,7 @@ import uuid
 import integration as fixture
 
 EXE = fixture.EXE
+EXE_VERSION = subprocess.run([str(EXE), '--headless', '--version'], capture_output=True, check=True).stdout.decode().strip().split()[-1]
 ID = 'nkblcdnjneadmggjpnjajlbebpbmhjpj'
 WORK = fixture.WORK/'bridge'
 DATA = WORK/'data'

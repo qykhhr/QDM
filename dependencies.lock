@@ -35,13 +35,13 @@
     "ffprobe": "not integrated in 0.1.0"
   },
   "browser_extension": {
-    "version": "0.2.0",
+    "version": "0.2.1",
     "manifest_version": 3,
     "minimum_chromium": 114,
     "extension_id": "nkblcdnjneadmggjpnjajlbebpbmhjpj",
     "native_host": "com.qdm.download_manager",
     "desktop_api_version": 1,
-    "desktop_minimum": "0.2.1",
+    "desktop_minimum": "0.2.2",
     "external_js_dependencies": []
   }
 }

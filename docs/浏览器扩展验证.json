@@ -42,5 +42,46 @@
     "completed resume is idempotent: PASS",
     "64 limit + adaptive segment count: PASS",
     "actual 64 segments / 512 MiB: PASS (SHA-256)"
-  ]
+  ],
+  "cold_start": {
+    "chrome": {
+      "browser": "chrome",
+      "desktop_version": "0.2.2",
+      "cases": [
+        {
+          "mode": "native",
+          "cold_started": true,
+          "browser_cancelled_after_accept": true,
+          "sha256_verified": true
+        },
+        {
+          "mode": "portable",
+          "cold_started": true,
+          "browser_cancelled_after_accept": true,
+          "sha256_verified": true
+        }
+      ]
+    },
+    "edge": {
+      "browser": "edge",
+      "desktop_version": "0.2.2",
+      "cases": [
+        {
+          "mode": "native",
+          "cold_started": true,
+          "browser_cancelled_after_accept": true,
+          "sha256_verified": true
+        },
+        {
+          "mode": "portable",
+          "cold_started": true,
+          "browser_cancelled_after_accept": true,
+          "sha256_verified": true
+        }
+      ]
+    },
+    "frontend_tests_passed": 17,
+    "desktop_auto_registration": "Chrome/Edge HKCU verified; D:/project/QDM/bin",
+    "bridge_artifacts": "tests/work/f8fb639720/bridge"
+  }
 }
