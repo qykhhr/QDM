@@ -7,6 +7,7 @@
  * 回调中不销毁 CURL；错误由 pump 在 socket_action 返回后的安全点统一处理。
  */
 #include "downloadengine.h"
+#include <QNetworkProxyFactory>
 #include <io.h>
 #include <windows.h>
 
@@ -14,7 +15,8 @@ struct Transfer {
     DownloadEngine *owner;
     CURL *easy;
     bool probe, headersChecked;
-    int segment;
+    int segment, redirects;
+    bool https;
     long status;
     qint64 start, end, total, length, rangeBegin, rangeEnd;
     QString etag, modified, encoding, error;
@@ -24,7 +26,8 @@ struct Transfer {
     int retryAfterSeconds;
     char curlError[CURL_ERROR_SIZE];
     Transfer()
-        : owner(0), easy(0), probe(false), headersChecked(false), segment(-1), status(0), start(0),
+        : owner(0), easy(0), probe(false), headersChecked(false), segment(-1), redirects(0),
+          https(false), status(0), start(0),
           end(-1), total(-1), length(-1), rangeBegin(-1), rangeEnd(-1), headers(0),
           restartAsStream(false), retryAfterSeconds(0) {
         memset(curlError, 0, sizeof(curlError));
@@ -302,12 +305,11 @@ Transfer *DownloadEngine::createTransfer(int segment, bool probe) {
         return 0;
     }
     CURL *e = t->easy;
-    curl_easy_setopt(e, CURLOPT_URL, task->url.toUtf8().constData());
     curl_easy_setopt(e, CURLOPT_PROTOCOLS_STR, "http,https");
-    curl_easy_setopt(e, CURLOPT_REDIR_PROTOCOLS_STR,
-                     task->url.startsWith("https:") ? "https" : "http,https");
+    // 让 curl 解析 Location 并跳过跳转正文，停在下一跳发出之前，由 pump 重选代理。
     curl_easy_setopt(e, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(e, CURLOPT_MAXREDIRS, 8L);
+    curl_easy_setopt(e, CURLOPT_MAXREDIRS, 0L);
+    curl_easy_setopt(e, CURLOPT_SUPPRESS_CONNECT_HEADERS, 1L);
     curl_easy_setopt(e, CURLOPT_CONNECTTIMEOUT, 20L);
     curl_easy_setopt(e, CURLOPT_LOW_SPEED_LIMIT, 1L);
     curl_easy_setopt(e, CURLOPT_LOW_SPEED_TIME, 30L);
@@ -347,7 +349,7 @@ Transfer *DownloadEngine::createTransfer(int segment, bool probe) {
         }
     }
     transfers_.append(t);
-    if (curl_multi_add_handle(multi_, e) != CURLM_OK) {
+    if (!startRequest(t, task->url.toUtf8())) {
         transfers_.removeOne(t);
         curl_easy_cleanup(e);
         curl_slist_free_all(t->headers);
@@ -355,6 +357,49 @@ Transfer *DownloadEngine::createTransfer(int segment, bool probe) {
         return 0;
     }
     return t;
+}
+
+static QByteArray systemProxyForUrl(const QUrl &url) {
+    const QList<QNetworkProxy> routes =
+        QNetworkProxyFactory::systemProxyForQuery(QNetworkProxyQuery(url));
+    for (const QNetworkProxy &route : routes) {
+        if (route.type() == QNetworkProxy::NoProxy)
+            break;
+        const bool socks = route.type() == QNetworkProxy::Socks5Proxy;
+        if (!socks && route.type() != QNetworkProxy::HttpProxy &&
+            route.type() != QNetworkProxy::HttpCachingProxy)
+            continue;
+        QUrl endpoint;
+        endpoint.setScheme(socks ? "socks5h" : "http");
+        endpoint.setHost(route.hostName());
+        endpoint.setPort(route.port());
+        return endpoint.toEncoded();
+    }
+    return QByteArray();
+}
+
+bool DownloadEngine::startRequest(Transfer *t, const QByteArray &encodedUrl) {
+    const QUrl url = QUrl::fromEncoded(encodedUrl, QUrl::StrictMode);
+    const bool https = url.scheme() == "https";
+    if (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty() ||
+        (!https && (url.scheme() != "http" || t->https)))
+        return false;
+    t->https = https;
+
+    // 若已显式配置当前协议或通用代理，交给 curl 处理环境变量及 NO_PROXY。
+    // 使用系统代理时也保留 curl 的 NO_PROXY 匹配。
+    const char *proxy = NULL;
+    QByteArray systemProxy;
+    if (qgetenv(https ? "https_proxy" : "http_proxy").isEmpty() && qgetenv("all_proxy").isEmpty()) {
+        // 同一分段批次按完整 URL 复用 PAC 结果。
+        if (!systemProxies_.contains(encodedUrl))
+            systemProxies_.insert(encodedUrl, systemProxyForUrl(url));
+        systemProxy = systemProxies_.value(encodedUrl);
+        proxy = systemProxy.constData(); // 空串表示系统要求直连。
+    }
+    return curl_easy_setopt(t->easy, CURLOPT_URL, encodedUrl.constData()) == CURLE_OK &&
+           curl_easy_setopt(t->easy, CURLOPT_PROXY, proxy) == CURLE_OK &&
+           curl_multi_add_handle(multi_, t->easy) == CURLM_OK;
 }
 
 /**
@@ -647,6 +692,7 @@ bool DownloadEngine::prepareFile(Task &t) {
  * 必须先从 multi 移除，再清理 easy 与请求头；移除过程可能同步通知 socket 监视器取消订阅。
  */
 void DownloadEngine::clearTransfers() {
+    systemProxies_.clear();
     while (!transfers_.isEmpty()) {
         Transfer *t = transfers_.takeLast();
         curl_multi_remove_handle(multi_, t->easy);
@@ -743,6 +789,7 @@ void DownloadEngine::stopActive(const QString &state, const QString &reason, boo
  * 如果在重命名和最后一次数据库提交之间退出，下次启动会按区间摘要核实最终文件。
  */
 void DownloadEngine::finishTask() {
+    systemProxies_.clear();
     Task *t = find(activeId_);
     if (!t)
         return;
@@ -914,6 +961,18 @@ void DownloadEngine::pump(curl_socket_t socket, int events, bool networkEvent) {
             Transfer *x = 0;
             curl_easy_getinfo(msg->easy_handle, CURLINFO_PRIVATE, &x);
             CURLcode code = msg->data.result;
+            char *redirect = NULL;
+            curl_easy_getinfo(x->easy, CURLINFO_REDIRECT_URL, &redirect);
+            if (code == CURLE_TOO_MANY_REDIRECTS && redirect) {
+                const QByteArray nextUrl(redirect); // curl 拥有该字符串，先复制再复用 handle。
+                if (++x->redirects > 8 || curl_multi_remove_handle(multi_, x->easy) != CURLM_OK ||
+                    !startRequest(x, nextUrl)) {
+                    stopActive("Failed", QString::fromUtf8("重定向次数过多或目标地址不可用"));
+                    inTick_ = false;
+                    return;
+                }
+                continue;
+            }
             if (x->probe) {
                 finishProbe(x, code);
                 inTick_ = false;

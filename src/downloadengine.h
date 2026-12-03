@@ -67,6 +67,7 @@ class DownloadEngine : public QObject {
     /// 校验持久化段覆盖及 SHA-256，摘要不一致时整体重下；不信任文件长度。
     bool prepareFile(Task &task);
     Transfer *createTransfer(int segment, bool probe);
+    bool startRequest(Transfer *transfer, const QByteArray &encodedUrl);
     void clearTransfers(); ///< 只能在 curl 回调外执行，调用后无残留网络回调。
     bool checkpoint();     ///< 文件 flush + FlushFileBuffers 成功后才提交 SQLite。
     void stopActive(const QString &state, const QString &reason, bool retry = false,
@@ -81,6 +82,7 @@ class DownloadEngine : public QObject {
     QString activeId_;
     CURLM *multi_;
     QList<Transfer *> transfers_;
+    QHash<QByteArray, QByteArray> systemProxies_;
     QFile file_; ///< 当前活跃任务的唯一写入句柄，只能由下载线程 seek/write。
     QVector<QCryptographicHash *> hashes_; ///< 与 segments 同索引；清理任务时逐个释放。
     QTimer *timer_;     ///< 维护心跳：重试、UI 与检查点，不驱动接收频率。

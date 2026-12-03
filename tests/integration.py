@@ -49,9 +49,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header('Content-Length', '0')
             self.end_headers()
             return
-        if path == '/redirect':
+        redirects = {'/redirect': '/range', '/redirect-loop': '/redirect-loop',
+                     '/via-proxy': 'http://qdm-proxy-test.invalid/asset',
+                     'http://qdm-proxy-test.invalid/asset': BASE + '/range'}
+        if path in redirects:
+            REQUESTS.append((path, None, None, self.headers.get('Range')))
             self.send_response(302)
-            self.send_header('Location', '/range')
+            self.send_header('Location', redirects[path])
             self.send_header('Content-Length', '0')
             self.end_headers()
             return
@@ -118,8 +122,8 @@ def command(name, path='/range', extra=None):
             '--data-dir', str(d/'data'), '--connections', '4'] + (extra or [])
 
 
-def run(args, success=True):
-    result = subprocess.run(args, capture_output=True, timeout=45)
+def run(args, success=True, env=None):
+    result = subprocess.run(args, capture_output=True, timeout=45, env=env)
     events = [json.loads(line) for line in result.stdout.decode('utf-8').splitlines() if line.startswith('{')]
     assert result.returncode == (0 if success else 1), (result.returncode, result.stdout[-3000:], result.stderr)
     assert events, result.stderr
@@ -157,7 +161,20 @@ def main():
         if name == 'range':
             assert events[-1]['segments'] >= 2
         results.append(name + ': PASS (SHA-256)')
-    for name, path in [('bad-range', '/bad-range'), ('error', '/error')]:
+    # 同一个 fixture 在环回地址接收直连，在显式代理上接收绝对 URI。
+    # .invalid 只经代理可达；两次跳转覆盖探测和全部分段。
+    env = dict(os.environ, http_proxy=BASE, no_proxy='127.0.0.1')
+    before = len(REQUESTS)
+    events = run(command('proxy-redirect', '/via-proxy'), env=env)
+    verify('proxy-redirect')
+    hops = REQUESTS[before:]
+    for path in ['/via-proxy', 'http://qdm-proxy-test.invalid/asset', '/range']:
+        ranges = [r for p, _, _, r in hops if p == path]
+        assert 'bytes=0-0' in ranges and len(set(ranges)) == events[-1]['segments'] + 1, ranges
+    results.append('proxy redirect + NO_PROXY: PASS (probe, segments, SHA-256)')
+
+    for name, path in [('bad-range', '/bad-range'), ('error', '/error'),
+                       ('redirect-loop', '/redirect-loop')]:
         events = run(command(name, path), success=False)
         assert events[-1]['state'] == 'Failed'
         assert not (WORK/name/'output.bin').exists()
